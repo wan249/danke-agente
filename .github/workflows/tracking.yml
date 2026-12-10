@@ -1,0 +1,39 @@
+name: tracking
+# Bot de tracking Flypack. Escribe en «Log de tracking». Los registros salen cifrados (solo conteos en claro).
+on:
+  schedule:
+    - cron: '0 11,13,15,17,19,21,23,1,3 * * *'   # cada 2 h de 06:00 a 22:00 (Lima = UTC-5)
+  workflow_dispatch:
+    inputs:
+      backfill: { description: 'Guías nuevas por corrida: 40 o todo', required: false, default: '40' }
+      prueba: { description: 'si = no escribe en la hoja', required: false, default: 'no' }
+permissions: { contents: read }
+concurrency: { group: tracking, cancel-in-progress: false }
+jobs:
+  correr:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    defaults: { run: { working-directory: tracking } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: tracking }
+      - uses: actions/setup-node@v4
+        with: { node-version: '20', cache: npm, cache-dependency-path: tracking/package-lock.json }
+      - run: npm ci --omit=dev --no-audit --no-fund --loglevel=error
+      - name: Correr
+        run: node run.js
+        env:
+          PUENTE: ${{ secrets.AGENTE_PUENTE }}
+          PUENTE_URL: ${{ secrets.PUENTE_URL }}
+          PUENTE_TOKEN: ${{ secrets.PUENTE_TOKEN }}
+          OLTURSA_USUARIO: ${{ secrets.OLTURSA_USUARIO }}
+          OLTURSA_PASSWORD: ${{ secrets.OLTURSA_PASSWORD }}
+          SHALOM_USUARIO: ${{ secrets.SHALOM_USUARIO }}
+          SHALOM_PASSWORD: ${{ secrets.SHALOM_PASSWORD }}
+          CDS_USUARIO: ${{ secrets.CDS_USUARIO }}
+          CDS_PASSWORD: ${{ secrets.CDS_PASSWORD }}
+          CDS_AUTH: ${{ secrets.CDS_AUTH }}
+          LOG_RUC: ${{ secrets.LOG_RUC }}
+          LOG_PASSWORD: ${{ secrets.LOG_PASSWORD }}
+          BACKFILL: ${{ inputs.backfill || '40' }}
+          DRY_RUN: ${{ inputs.prueba == 'si' && '1' || '' }}
