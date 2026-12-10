@@ -1,0 +1,31 @@
+name: agente
+# Agente WhatsApp de Danke. Lo enciende el panel (workflow_dispatch) cuando llega un mensaje y la computadora principal no está.
+# Seguridad: los tokens no están en el repositorio; se piden al panel con una clave de un solo uso + la llave puente (secreto cifrado).
+# Los registros salen cifrados.
+on:
+  workflow_dispatch:
+    inputs:
+      clave: { description: 'Clave de un solo uso que da el panel', required: true }
+permissions: { contents: read }
+concurrency: { group: agente, cancel-in-progress: false }
+jobs:
+  atender:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - run: echo "::add-mask::$CLAVE"
+        env: { CLAVE: "${{ inputs.clave }}" }
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: agente }
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - run: npm install -g @anthropic-ai/claude-code --no-audit --no-fund --loglevel=error
+      - name: Atender mensajes
+        env:
+          CLAVE: ${{ inputs.clave }}
+          PUENTE: ${{ secrets.AGENTE_PUENTE }}
+          AGENTE_EQUIPO: nube-github
+          AGENTE_SALIR_SEG: '180'
+          AGENTE_MAX_SEG: '2100'
+          CLAUDE_BIN: claude
+        run: node agente/nube.js
