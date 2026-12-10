@@ -1,0 +1,28 @@
+name: mejora
+# «1% al día» (estratega + auditor, analista, revisión o conversaciones). Lo enciende el panel con una clave de un solo uso.
+# Seguridad: la clave solo sirve una vez y junto con la llave puente (secreto cifrado); los registros salen cifrados.
+on:
+  workflow_dispatch:
+    inputs:
+      clave: { description: 'Clave de un solo uso que da el panel', required: true }
+      rol: { description: 'estratega, analista, revision o conversaciones', required: true, default: 'estratega' }
+permissions: { contents: read }
+concurrency: { group: mejora, cancel-in-progress: false }
+jobs:
+  correr:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - run: echo "::add-mask::$CLAVE"
+        env: { CLAVE: "${{ inputs.clave }}" }
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: mejora }
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - run: npm install -g @anthropic-ai/claude-code --no-audit --no-fund --loglevel=error
+      - name: Correr agente
+        env:
+          CLAVE: ${{ inputs.clave }}
+          ROL: ${{ inputs.rol }}
+          PUENTE: ${{ secrets.AGENTE_PUENTE }}
+        run: node mejora/run.js
