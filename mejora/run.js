@@ -11,8 +11,16 @@ let SESION = '';
 const panel = async (accion, extra) => { const r = await fetch(URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(120e3),
     body: JSON.stringify(Object.assign({ op: 'mejora_nube', puente: PUENTE, accion }, accion === 'credenciales' ? { clave: CLAVE } : { sesion: SESION }, extra || {})) });
   const j = await r.json().catch(() => ({})); if (!j.ok) throw new Error(accion + ': ' + (j.error || r.status)); return j; };
-const claude = (prompt, modelo) => { const out = execFileSync('claude', ['-p', '--model', 'sonnet', '--tools', '', '--output-format', 'text'], { input: prompt, encoding: 'utf8', maxBuffer: 20 << 20, timeout: 15 * 60e3, stdio: ['pipe', 'pipe', 'pipe'] });
-  const i = out.indexOf('{'), k = out.lastIndexOf('}'); if (i < 0) throw new Error('Claude no devolvió JSON: ' + out.slice(0, 300)); return JSON.parse(out.slice(i, k + 1)); };
+const llamar = prompt => execFileSync('claude', ['-p', '--model', 'sonnet', '--tools', '', '--output-format', 'text'], { input: prompt, encoding: 'utf8', maxBuffer: 20 << 20, timeout: 15 * 60e3, stdio: ['pipe', 'pipe', 'pipe'] });
+// 13/12: en respuestas largas Claude a veces devuelve JSON mal formado (coma sobrante, etc.). Se intenta tal cual, luego sin comas sobrantes,
+// y como último recurso una segunda llamada que lo devuelve reparado. Solo después se lanza el error.
+const recorta = out => { const i = out.indexOf('{'), k = out.lastIndexOf('}'); return i < 0 || k < i ? '' : out.slice(i, k + 1); };
+const analiza = t => { try { return JSON.parse(t); } catch (e1) { try { return JSON.parse(t.replace(/,(\s*[}\]])/g, '$1')); } catch (e2) { return undefined; } } };
+const claude = (prompt, modelo) => { const out = llamar(prompt), t = recorta(out); if (!t) throw new Error('Claude no devolvió JSON: ' + out.slice(0, 300));
+  let r = analiza(t); if (r !== undefined) return r;
+  log('JSON mal formado; se pide a Claude repararlo');
+  const fix = llamar('Devuelve exactamente este contenido como JSON válido, sin cambiar los datos ni el texto. Solo JSON, sin explicación ni bloques de código:\n\n' + t), t2 = recorta(fix);
+  r = t2 ? analiza(t2) : undefined; if (r === undefined) throw new Error('Claude devolvió JSON mal formado y no se pudo reparar (largo ' + t.length + ')'); return r; };
 const ESTRATEGA = `Eres el ESTRATEGA de conversión de Danke (reparto en Lima). Un bot de WhatsApp atiende a postulantes a driver (moto/auto) que llegan por anuncios y les ofrece turnos; el objetivo es MAXIMIZAR los cierres (drivers asignados a turnos en Logistics) por cada 100 leads nuevos.
 Trabajas con método de mejora continua «1% al día»: propones experimentos PEQUEÑOS, concretos y medibles, uno por palanca, que se prueban unos días contra la línea base.
 Te paso los DATOS reales del embudo (por día, por hora de llegada, por vehículo, por rapidez de respuesta), señales en los mensajes de los leads (objeciones), conversaciones de muestra anonimizadas (que cerraron, que separaron y no cerraron, que no separaron), el flujo actual (instrucciones y configuración del bot y del recontacto) y los experimentos ya hechos con sus resultados (no repitas lo que ya fracasó; construye sobre lo que funcionó).
