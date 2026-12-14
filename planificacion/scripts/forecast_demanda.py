@@ -211,7 +211,7 @@ class ConfiguracionSistema:
 
     # GOOGLE SHEET
     SHEET_URL = 'https://docs.google.com/spreadsheets/d/' + __import__('os').environ['PLAN_HOJA_C'] + '/edit?gid=1378454415#gid=1378454415'
-    SHEET_URL_PARAMETROS = 'https://docs.google.com/spreadsheets/d/' + __import__('os').environ['PLAN_HOJA_C'] + '/edit?gid=0#gid=0'
+    SHEET_URL_PARAMETROS = "parametros_del_panel"   # run.py lo reemplaza por el archivo del panel
     COLUMNA_POLIGONO = 'POLIGONO'
 
     # ============================================================
