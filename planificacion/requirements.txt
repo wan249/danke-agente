@@ -1,0 +1,10 @@
+pandas==2.2.3
+numpy==1.26.4
+scikit-learn==1.5.2
+lightgbm==4.5.0
+catboost==1.2.7
+statsmodels==0.14.4
+openpyxl==3.1.5
+certifi
+python-dateutil
+pulp==2.9.0
