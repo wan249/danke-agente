@@ -1,0 +1,44 @@
+name: planificacion
+# Estimación de pedidos y optimizador de drivers. Lo enciende el panel con una clave de un solo uso (sin secretos guardados aquí salvo la llave puente).
+# Repositorio PÚBLICO: no se suben archivos (artifacts) y la salida del cálculo sale cifrada (leer con _tools/leer_log_agente.js).
+on:
+  workflow_dispatch:
+    inputs:
+      corrida: { description: 'Id de la corrida (lo pone el panel)', required: false, default: '' }
+      tipo: { description: 'forecast | optimizador', required: false, default: 'forecast' }
+      clave: { description: 'Clave de un solo uso que da el panel', required: true }
+permissions: { contents: read }
+concurrency: { group: planificacion, cancel-in-progress: false }
+jobs:
+  correr:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - run: echo "::add-mask::$CLAVE"
+        env: { CLAVE: "${{ inputs.clave }}" }
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: planificacion }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11', cache: pip, cache-dependency-path: planificacion/requirements.txt }
+      - run: pip install -r planificacion/requirements.txt
+      - name: Consolidado anterior
+        if: ${{ inputs.tipo == 'optimizador' }}
+        uses: actions/cache/restore@v4
+        with: { path: planificacion/trabajo/base, key: consolidado-x, restore-keys: consolidado- }
+      - name: Preparar
+        if: ${{ inputs.tipo == 'optimizador' }}
+        run: mkdir -p planificacion/trabajo && cp planificacion/trabajo/base/Consolidado_*.xlsx planificacion/trabajo/ 2>/dev/null || true
+      - name: Calcular
+        working-directory: planificacion
+        env:
+          PLAN_TOKEN: ${{ inputs.clave }}
+          PANEL_URL: https://danke-control.vercel.app/api/bt
+          CORRIDA: ${{ inputs.corrida }}
+          TIPO: ${{ inputs.tipo }}
+          PUENTE: ${{ secrets.AGENTE_PUENTE }}
+        run: |
+          set -o pipefail
+          python -u run.py 2>&1 | node cifrar.js
+      - uses: actions/cache/save@v4
+        if: ${{ success() && inputs.tipo != 'optimizador' }}
+        with: { path: planificacion/trabajo/base, key: 'consolidado-${{ github.run_id }}' }
