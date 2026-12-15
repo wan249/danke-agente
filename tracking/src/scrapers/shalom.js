@@ -38,6 +38,7 @@ function httpRequest({ path, method = 'GET', headers = {}, body = null, cookies 
       const chunks = [];
       res.on('data', (c) => chunks.push(c));
       res.on('end', () => {
+        if (cookies && res.headers['set-cookie']) mergeCookies(cookies, res.headers['set-cookie']);
         resolve({
           statusCode: res.statusCode,
           headers: res.headers,
@@ -67,60 +68,41 @@ function mergeCookies(jar, setCookieArr) {
 
 function decodeCookie(v) { try { return decodeURIComponent(v); } catch { return v; } }
 
+// 15/12/2026: SHALOM cambió su portal (SPA con Laravel Sanctum). Login: GET /sanctum/csrf-cookie -> POST /api/v1/auth/login (JSON).
+// Todas las consultas van ahora a /api/v1/<ruta> y responden con sobre {success, message, data}.
+const API = '/api/v1';
+function xsrfDe(jar) { return jar['XSRF-TOKEN'] ? decodeCookie(jar['XSRF-TOKEN']) : ''; }
+function sobre(obj) { return (obj && typeof obj === 'object' && !Array.isArray(obj) && 'success' in obj && 'message' in obj && 'data' in obj) ? obj.data : obj; }
+function apiHeaders(session, extra) {
+  const h = Object.assign({ 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'Origin': 'https://' + HOST, 'Referer': 'https://' + HOST + '/empresarial' }, extra || {});
+  const x = xsrfDe(session.jar); if (x) h['X-XSRF-TOKEN'] = x; return h;
+}
+
 async function login() {
-  console.log('[SHALOM] Login: GET /login');
-  const r1 = await httpRequest({ path: '/login', method: 'GET', headers: { 'Accept': 'text/html,application/xhtml+xml' } });
-  console.log('[SHALOM] GET /login -> ' + r1.statusCode);
-  if (r1.statusCode !== 200) throw new Error('GET /login HTTP ' + r1.statusCode);
-
-  const tokenMatch = r1.body.match(/name="_token"\s+value="([^"]+)"/);
-  if (!tokenMatch) throw new Error('No se encontro _token en /login');
-  const csrf = tokenMatch[1];
-  console.log('[SHALOM] _token=' + csrf.slice(0, 12) + '...');
-
-  let jar = mergeCookies({}, r1.headers['set-cookie']);
-  console.log('[SHALOM] Cookies tras GET: ' + Object.keys(jar).join(', '));
-
-  const form = new URLSearchParams({ _token: csrf, email: EMAIL, password: PASSWORD }).toString();
-  const r2 = await httpRequest({
-    path: '/login', method: 'POST',
-    headers: {
-      'Content-Type': 'application/x-www-form-urlencoded',
-      'Content-Length': Buffer.byteLength(form),
-      'Accept': 'text/html,application/xhtml+xml',
-      'Origin': 'https://' + HOST,
-      'Referer': 'https://' + HOST + '/login',
-      'X-CSRF-TOKEN': csrf
-    },
-    body: form,
-    cookies: jar
-  });
-  console.log('[SHALOM] POST /login -> ' + r2.statusCode);
-  jar = mergeCookies(jar, r2.headers['set-cookie']);
-  console.log('[SHALOM] Cookies tras POST: ' + Object.keys(jar).join(', '));
-
-  if (r2.statusCode !== 302 && r2.statusCode !== 200) {
-    console.log('[SHALOM] Body preview login: ' + r2.body.slice(0, 200));
-    throw new Error('POST /login HTTP ' + r2.statusCode);
+  if (!EMAIL || !PASSWORD) throw new Error('Faltan SHALOM_USUARIO / SHALOM_PASSWORD');
+  console.log('[SHALOM] Login: GET /sanctum/csrf-cookie');
+  const jar = {};
+  const r1 = await httpRequest({ path: '/sanctum/csrf-cookie', method: 'GET', headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'Referer': 'https://' + HOST + '/login' }, cookies: jar });
+  console.log('[SHALOM] csrf-cookie -> ' + r1.statusCode + ' cookies: ' + Object.keys(jar).join(', '));
+  if (!xsrfDe(jar)) throw new Error('No llegó la cookie XSRF-TOKEN (csrf-cookie HTTP ' + r1.statusCode + ')');
+  const session = { jar };
+  const body = JSON.stringify({ email: EMAIL, password: PASSWORD, remember: false });
+  const r2 = await httpRequest({ path: API + '/auth/login', method: 'POST', headers: apiHeaders(session, { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body), 'Referer': 'https://' + HOST + '/login' }), body, cookies: jar });
+  console.log('[SHALOM] POST /api/v1/auth/login -> ' + r2.statusCode);
+  if (r2.statusCode !== 200 && r2.statusCode !== 204) {
+    let msg = ''; try { const j = JSON.parse(r2.body); msg = j.message || (j.errors && JSON.stringify(j.errors)) || ''; } catch (e) {}
+    throw new Error('Login HTTP ' + r2.statusCode + (msg ? ' — ' + String(msg).slice(0, 150) : ''));
   }
-
-  const xsrf = jar['XSRF-TOKEN'] ? decodeCookie(jar['XSRF-TOKEN']) : null;
-  return { jar, csrf, xsrf };
+  return session;
 }
 
 // Carga la lista de terminales y devuelve un mapa { id -> nombre }
 async function loadTerminales(session) {
-  const headers = {
-    'Accept': 'application/json, text/javascript, */*; q=0.01',
-    'X-Requested-With': 'XMLHttpRequest',
-    'X-CSRF-TOKEN': session.csrf,
-    'Referer': 'https://' + HOST + '/empresarial'
-  };
-  if (session.xsrf) headers['X-XSRF-TOKEN'] = session.xsrf;
+  const headers = apiHeaders(session);
   try {
-    const r = await httpRequest({ path: '/load-terminales', method: 'GET', headers, cookies: session.jar });
+    const r = await httpRequest({ path: API + '/load-terminales', method: 'GET', headers, cookies: session.jar });
     if (r.statusCode !== 200) return {};
-    const list = JSON.parse(r.body);
+    const l0 = sobre(JSON.parse(r.body)), list = Array.isArray(l0) ? l0 : (l0 && Array.isArray(l0.data) ? l0.data : []);
     const map = {};
     for (const t of list) map[t.ter_id] = t.ter_nombre;
     console.log('[SHALOM] Terminales cargados: ' + list.length);
@@ -154,25 +136,16 @@ async function search(session, nroGuide, pageStart, pageLength) {
 
   console.log('[SHALOM] Search nro_guide="' + nroGuide + '" rango=' + payload.dateStart + '..' + payload.dateEnd + ' start=' + payload.start + ' length=' + payload.length);
 
-  const headers = {
-    'Content-Type': 'application/json',
-    'Content-Length': Buffer.byteLength(body),
-    'Accept': 'application/json, text/javascript, */*; q=0.01',
-    'X-Requested-With': 'XMLHttpRequest',
-    'X-CSRF-TOKEN': session.csrf,
-    'Origin': 'https://' + HOST,
-    'Referer': 'https://' + HOST + '/empresarial'
-  };
-  if (session.xsrf) headers['X-XSRF-TOKEN'] = session.xsrf;
+  const headers = apiHeaders(session, { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) });
 
-  const r = await httpRequest({ path: '/search-os-empresarial', method: 'POST', headers, body, cookies: session.jar });
+  const r = await httpRequest({ path: API + '/search-os-empresarial', method: 'POST', headers, body, cookies: session.jar });
   console.log('[SHALOM] Search "' + nroGuide + '" -> HTTP ' + r.statusCode + ' (' + r.body.length + 'b)');
 
   if (r.statusCode !== 200) {
     console.log('[SHALOM] Body preview: ' + r.body.slice(0, 300));
     return null;
   }
-  try { return JSON.parse(r.body); }
+  try { return sobre(JSON.parse(r.body)); }
   catch (e) {
     console.log('[SHALOM] Search no es JSON: ' + r.body.slice(0, 300));
     return null;
@@ -181,21 +154,12 @@ async function search(session, nroGuide, pageStart, pageLength) {
 
 async function getHistory(session, idose) {
   const form = new URLSearchParams({ idose: String(idose) }).toString();
-  const headers = {
-    'Content-Type': 'application/x-www-form-urlencoded',
-    'Content-Length': Buffer.byteLength(form),
-    'Accept': 'application/json, text/javascript, */*; q=0.01',
-    'X-Requested-With': 'XMLHttpRequest',
-    'X-CSRF-TOKEN': session.csrf,
-    'Origin': 'https://' + HOST,
-    'Referer': 'https://' + HOST + '/empresarial'
-  };
-  if (session.xsrf) headers['X-XSRF-TOKEN'] = session.xsrf;
+  const headers = apiHeaders(session, { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'Content-Length': Buffer.byteLength(form) });
 
-  const r = await httpRequest({ path: '/consult-history', method: 'POST', headers, body: form, cookies: session.jar });
+  const r = await httpRequest({ path: API + '/consult-history', method: 'POST', headers, body: form, cookies: session.jar });
   console.log('[SHALOM] History idose=' + idose + ' -> HTTP ' + r.statusCode);
   if (r.statusCode !== 200) return null;
-  try { return JSON.parse(r.body); } catch { return null; }
+  try { return sobre(JSON.parse(r.body)); } catch { return null; }
 }
 
 // Parsea el HTML del historial de SHALOM
